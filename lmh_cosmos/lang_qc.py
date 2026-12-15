@@ -442,7 +442,7 @@ def _compile_formula(phi: Formula, reg: Registre, fidele: bool) -> str:
         case ThresholdProj(body, tau):
             inner = _compile_formula(body, reg, fidele)
             if r3:
-                return f"SEUIL[{tau:.2f}]({inner})"
+                return f"SEUIL[{tau:.4f}]({inner})"
             return f"au-dessus de {tau:.2f} pour ({inner})"
 
         case Not(body):

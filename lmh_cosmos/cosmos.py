@@ -67,10 +67,10 @@ QUALIA_PREDICATES = frozenset({
 })
 
 
-def _qualia_tag(pred_name: str) -> str:
-    """Identifiant opaque déterministe (zéro mot terrestre) marquant l'axe orthogonal."""
+def _qualia_tag(pred_name: str, agent_str: str, time_str: str) -> str:
+    """Identifiant opaque déterministe indexé par agent et instant (singularité du vécu)."""
     h = hashlib.sha256(f"qualia:{pred_name}".encode("utf-8")).hexdigest()[:4]
-    return f" ⊕ Qualia_opaque(q_{h})"
+    return f" ⊕ Qualia_opaque(q_{h}, {agent_str}, {time_str})"
 
 
 class _ConstAnonymizer:
@@ -121,9 +121,9 @@ CosmicExpander = Callable[[Tuple[Term, ...], Optional[float], str, Tuple[str, ..
 
 
 def _exp_peur(args, d, k, ts):
-    a, t = _t(args[0]), _tm(ts[0])
+    a, t = _t(args[0]), ts[0]
     thr = _deg_str(d if d is not None else 0.50)
-    return f"B({a}, P(ΔV({a}, {t}+Δt) < -{thr} | {_k(k)}) ≥ {thr}) ∧ U({a}, ΔDist({a}, src_neg({_k(k)})) > 0) > 0"
+    return f"B({a}, P(ΔV({a}, {t}+Δt) < -{thr} | {k}) ≥ {thr}) ∧ U({a}, ΔDist({a}, src_neg({k})) > 0) > 0"
 
 
 def _exp_fatigue(args, d, k, ts):
@@ -139,9 +139,9 @@ def _exp_faim(args, d, k, ts):
 
 
 def _exp_colere(args, d, k, ts):
-    a, t = _t(args[0]), _tm(ts[0])
+    a, t = _t(args[0]), ts[0]
     thr = _deg_str(d if d is not None else 0.50)
-    return f"(B({a}, ΔU({a}, {t}) ≤ -{thr} ∧ cause_ext({_k(k)})) ∧ U({a}, ΔA_set_op({a}, {t}+Δt) ≥ {thr}) > 0)@{_k(k)}"
+    return f"(B({a}, ΔU({a}, {t}) ≤ -{thr} ∧ cause_ext({k})) ∧ U({a}, ΔA_set_op({a}, {t}+Δt) ≥ {thr}) > 0)@{k}"
 
 
 def _exp_douleur(args, d, k, ts):
@@ -157,9 +157,9 @@ def _exp_joie(args, d, k, ts):
 
 
 def _exp_tristesse(args, d, k, ts):
-    a, t = _t(args[0]), _tm(ts[0])
+    a, t = _t(args[0]), ts[0]
     thr = _deg_str(d if d is not None else 0.50)
-    return f"(B({a}, ΔU_neg({a}, {t}) ≤ -{thr} ∧ ¬◇(ΔS_rev({t}+Δt))))@{_k(k)}"
+    return f"(B({a}, ΔU_neg({a}, {t}) ≤ -{thr} ∧ ¬◇(ΔS_rev({t}+Δt))))@{k}"
 
 
 def _exp_calme(args, d, k, ts):
@@ -244,12 +244,12 @@ def _exp_partir(args, d, k, ts):
 
 def _exp_fermer(args, d, k, ts):
     a, e, t = _t(args[0]), _t(args[1]), ts[0]
-    return f"do({a}, Barrier({e}, {t}) : 0 → 1)@{k}"
+    return f"do({a}, Barr({e}, {t}) : 0 → 1)@{k}"
 
 
 def _exp_ouvrir(args, d, k, ts):
     a, e, t = _t(args[0]), _t(args[1]), ts[0]
-    return f"do({a}, Barrier({e}, {t}) : 1 → 0)@{k}"
+    return f"do({a}, Barr({e}, {t}) : 1 → 0)@{k}"
 
 
 def _exp_aider(args, d, k, ts):
@@ -372,7 +372,7 @@ def _exp_utterance(u: Utterance) -> str:
     t = u.t.name
 
     if u.force == Force.ASSERT:
-        return f"Signal({a}→{b}, {t}) : {phi_c}"
+        return f"Signal({a}→{b}, {_tm(t)}) : {phi_c}"
 
     if u.force == Force.QUEST:
         return f"Signal({a}→{b}, {_tm(t)}) : Q_info({a}, Val_bool({phi_c}))"
@@ -397,9 +397,10 @@ def _exp_utterance(u: Utterance) -> str:
     return phi_c
 
 
-def _with_qualia(name: str, expr: str) -> str:
+def _with_qualia(name: str, expr: str, args: Tuple[Term, ...], time_str: str) -> str:
     if _MARK_QUALIA and name in QUALIA_PREDICATES:
-        return f"({expr}{_qualia_tag(name)})"
+        ag = _t(args[0]) if args else "a_0"
+        return f"({expr}{_qualia_tag(name, ag, time_str)})"
     return expr
 
 
@@ -415,13 +416,15 @@ def _exp_atomic_with_degree(phi: Formula, override_deg: Optional[float] = None) 
             exp = COSMIC_DICT.get(name)
             if exp is None:
                 raise ValueError(f"Concept '{name}' sans décomposition cosmique enregistrée")
-            return _with_qualia(name, exp(args, deg, _k(ctx.name), (_tm(time.name),)))
+            k_s, t_s = _k(ctx.name), _tm(time.name)
+            return _with_qualia(name, exp(args, deg, k_s, (t_s,)), args, t_s)
 
         case GradedPred(name, args, scale, deg, ctx, time):
             exp = COSMIC_DICT.get(name)
             if exp is None:
                 raise ValueError(f"Concept '{name}' sans décomposition cosmique enregistrée")
-            return _with_qualia(name, exp(args, override_deg if override_deg is not None else deg, _k(ctx.name), (_tm(time.name),)))
+            k_s, t_s = _k(ctx.name), _tm(time.name)
+            return _with_qualia(name, exp(args, override_deg if override_deg is not None else deg, k_s, (t_s,)), args, t_s)
 
         case CatPred(name, args, thr, ctx, time):
             eff = effective_degree(phi)
@@ -429,7 +432,8 @@ def _exp_atomic_with_degree(phi: Formula, override_deg: Optional[float] = None) 
             exp = COSMIC_DICT.get(name)
             if exp is None:
                 raise ValueError(f"Concept '{name}' sans décomposition cosmique enregistrée")
-            return _with_qualia(name, exp(args, deg, _k(ctx.name), (_tm(time.name),)))
+            k_s, t_s = _k(ctx.name), _tm(time.name)
+            return _with_qualia(name, exp(args, deg, k_s, (t_s,)), args, t_s)
 
         case EventPred(name, args, ctx, times):
             exp = COSMIC_DICT.get(name)
@@ -495,39 +499,44 @@ def _exp_formula(phi: Formula) -> str:
             return f"∀{var}:{sort.value} ({_exp_formula(b)})"
 
         case Prob(b, ctx, p):
-            return f"P({_exp_formula(b)} | {ctx.name}) = {p:.2f}"
+            return f"P({_exp_formula(b)} | {_k(ctx.name)}) = {p:.2f}"
 
         case Tension(l, r, t):
             el, er = _exp_formula(l), _exp_formula(r)
-            return f"((α:={el}; β:={er}) ⊢ U_pos(α) ∧ U_pos(β) ∧ ¬◇(α ∧ β))@{t.name}"
+            return f"((α:={el}; β:={er}) ⊢ U_pos(α) ∧ U_pos(β) ∧ ¬◇(α ∧ β))@{_tm(t.name)}"
 
         case Changement(before, after, t1, t2):
-            return f"(({t1.name} < {t2.name}) ∧ {_exp_formula(before)} ∧ {_exp_formula(after)})"
+            t1s, t2s = _tm(t1.name), _tm(t2.name)
+            return f"(({t1s} < {t2s}) ∧ {_exp_formula(before)} ∧ {_exp_formula(after)})"
 
         case Until(sustained, jusqua, ta):
-            ts_s = sorted(t.name for t in times_of(sustained) if t.name != ta.name)
+            tas = _tm(ta.name)
+            ts_s = sorted(_tm(t.name) for t in times_of(sustained) if t.name != ta.name)
             if ts_s:
-                return f"((∀t ∈ [{ts_s[0]}, {ta.name}) : {_exp_formula(sustained)}) ∧ ({_exp_formula(jusqua)}@{ta.name}))"
-            return f"((∀t < {ta.name} : {_exp_formula(sustained)}) ∧ ({_exp_formula(jusqua)}@{ta.name}))"
+                return f"((∀t ∈ [{ts_s[0]}, {tas}) : {_exp_formula(sustained)}) ∧ ({_exp_formula(jusqua)}@{tas}))"
+            return f"((∀t < {tas} : {_exp_formula(sustained)}) ∧ ({_exp_formula(jusqua)}@{tas}))"
 
         case Depuis(sustained, depuis, ta):
-            return f"({_exp_formula(depuis)}@{ta.name} ∧ (∀t ≥ {ta.name} : {_exp_formula(sustained)}))"
+            tas = _tm(ta.name)
+            return f"({_exp_formula(depuis)}@{tas} ∧ (∀t ≥ {tas} : {_exp_formula(sustained)}))"
 
         case Know(a, b):
-            return f"K_S5({a.name}, {_exp_formula(b)})"
+            return f"K_S5({_t(a)}, {_exp_formula(b)})"
 
         case Believe(a, b):
-            return f"B_KD45({a.name}, {_exp_formula(b)})"
+            return f"B_KD45({_t(a)}, {_exp_formula(b)})"
 
         case Inform(s, r, b, ctx, t):
             # Transmission pure (NON factive : aucun K_S5 !)
-            return f"Signal({s.name}→{r.name}, {_exp_formula(b)}, {t.name})@{ctx.name}"
+            return f"Signal({_t(s)}→{_t(r)}, {_exp_formula(b)}, {_tm(t.name)})@{_k(ctx.name)}"
 
         case RefProp(name, ctx, t):
-            return f"Prop_ref({name})@{ctx.name},{t.name}"
+            return f"Prop_ref({name})@{_k(ctx.name)},{_tm(t.name)}"
 
         case Transition(target, ctx, t1, t2):
-            return f"(({t1.name} < {t2.name}) ∧ ∃s1, s2 : State({target.name}, {t1.name})=s1 ∧ State({target.name}, {t2.name})=s2 ∧ s1 ≠ s2)@{ctx.name}"
+            t1s, t2s = _tm(t1.name), _tm(t2.name)
+            tg = _t(target)
+            return f"(({t1s} < {t2s}) ∧ ∃s1, s2 : State({tg}, {t1s})=s1 ∧ State({tg}, {t2s})=s2 ∧ s1 ≠ s2)@{_k(ctx.name)}"
 
         case Emph(b):
             return f"Emph({_exp_formula(b)})"

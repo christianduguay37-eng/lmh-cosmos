@@ -28,7 +28,7 @@ from .parser_qc_naturel import NaturalParseResult, parse_natural_qc
 from .typecheck import OK, TC, TypeErrorLMH, TypeResult, Valid, type_check
 from .wire import WIRE_VERSION, from_wire, to_wire, wire_hash
 
-__version__ = "4.2.1"
+__version__ = "4.2.3"
 __all__ = [
     "ASTNode", "And", "Believe", "Box", "CatPred", "Changement", "Const",
     "Depuis", "Diamond", "Emph", "EventPred", "Exists", "Forall", "Force",

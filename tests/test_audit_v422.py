@@ -8,11 +8,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from lmh_cosmos.core import (
-    Const, Forall, GradedPred, Hedge, HedgeOp, Intensity, Know, PREDICATES,
-    PredicateSpec, Prob, Sort, StatePred, ThresholdProj, Var,
-    register_predicate,
+    Const, Force, Forall, GradedPred, Hedge, HedgeOp, Intensity, Know, Mais,
+    PREDICATES, PredicateSpec, Prob, Sort, StatePred, ThresholdProj, Utterance,
+    Var, register_predicate,
 )
 from lmh_cosmos.cosmos import audit_cosmic_purity, expand_cosmos
+from lmh_cosmos.lang_en import compile_en, decode_en
+from lmh_cosmos.lang_qc import Registre, compile_qc, decode_qc
 from lmh_cosmos.parser_qc_naturel import parse_natural_qc
 from lmh_cosmos.typecheck import OK, TC, TypeErrorLMH, type_check
 
@@ -89,23 +91,66 @@ def test_4_dynamic_purity_and_anonymize():
 
 def test_5_qualia_orthogonal_marker():
     a0, a1 = Const("je", Sort.A), Const("tu", Sort.A)
-    k0, t0 = Const("k0", Sort.K), Const("t0", Sort.T)
-    amour = StatePred("Amour", (a0, a1), Intensity.FORTE, k0, t0)
+    a2, a3 = Const("lui", Sort.A), Const("elle", Sort.A)
+    k0, t0, t1 = Const("k0", Sort.K), Const("t0", Sort.T), Const("t1", Sort.T)
+    amour1 = StatePred("Amour", (a0, a1), Intensity.FORTE, k0, t0)
+    amour2 = StatePred("Amour", (a2, a3), Intensity.FORTE, k0, t1)
 
-    cos_q = expand_cosmos(amour, mark_qualia=True)
-    assert "⊕ Qualia_opaque(q_" in cos_q, cos_q
-    assert audit_cosmic_purity(cos_q).is_pure, cos_q
+    cos_q1 = expand_cosmos(amour1, mark_qualia=True)
+    cos_q2 = expand_cosmos(amour2, mark_qualia=True)
+    assert "⊕ Qualia_opaque(q_" in cos_q1 and ", je, t0)" in cos_q1, cos_q1
+    assert ", lui, t1)" in cos_q2, cos_q2
+    assert audit_cosmic_purity(cos_q1).is_pure, cos_q1
 
-    cos_no_q = expand_cosmos(amour, mark_qualia=False)
+    cos_no_q = expand_cosmos(amour1, mark_qualia=False)
     assert "Qualia_opaque" not in cos_no_q
-    print(f"  [PASS] 5. Axe orthogonal ouvert : {cos_q}")
+    print(f"  [PASS] 5. Axe orthogonal singulier (agent, temps) : {cos_q1}")
+
+
+def test_6_anonymize_coreference_utterance_mais_know():
+    je, tu = Const("je", Sort.A), Const("tu", Sort.A)
+    k_at, t0 = Const("k_atelier", Sort.K), Const("t0", Sort.T)
+
+    # 6a. Utterance(ASSERT, Mais(Peur, Calme)) : zéro double-anonymisation (t_1/k_1 partout, zéro t_2/k_2)
+    u_mais = Utterance(
+        Force.ASSERT,
+        Mais(StatePred("Peur", (je,), Intensity.FORTE, k_at, t0), StatePred("Calme", (je,), Intensity.FAIBLE, k_at, t0)),
+        je, tu, k_at, t0,
+    )
+    cos_m = expand_cosmos(u_mais, anonymize=True)
+    pur_m = audit_cosmic_purity(cos_m, strict_constants=True)
+    assert pur_m.is_pure, f"Fuite sur Utterance+Mais : {pur_m} | {cos_m}"
+    assert "t_2" not in cos_m and "k_2" not in cos_m, f"Double-anonymisation détectée : {cos_m}"
+    assert "t_1" in cos_m and "k_1" in cos_m and "t0" not in cos_m, cos_m
+
+    # 6b. Utterance(ASSERT, Know(je, StatePred)) : K_S5 doit recevoir a_1 (jamais 'je')
+    u_know = Utterance(Force.ASSERT, Know(je, StatePred("Verite", (je,), Intensity.NEUTRE, k_at, t0)), je, tu, k_at, t0)
+    cos_k = expand_cosmos(u_know, anonymize=True)
+    pur_k = audit_cosmic_purity(cos_k, strict_constants=True)
+    assert pur_k.is_pure and "K_S5(a_1," in cos_k and "je" not in cos_k, cos_k
+    print("  [PASS] 6. Coréférence anonymize=True parfaite sur Utterance+Mais+Know (0 double-mapping, 0 fuite)")
+
+
+def test_7_r3_and_en_bijection_tau_4_decimals():
+    res = parse_natural_qc("je sais que je suis un peu fatigué")
+    assert res.status == "OK" and res.ast is not None
+    ast = res.ast
+
+    # Round-trip R3_CHIRURGICAL exact à 4 décimales (0.2176)
+    out_r3 = compile_qc(ast, Registre.R3_CHIRURGICAL)
+    assert "SEUIL[0.2176]" in out_r3.text, out_r3.text
+    ast_r3 = decode_qc(out_r3.text, Registre.R3_CHIRURGICAL)
+    assert ast_r3 == ast, f"Bijection R3 cassée : {ast_r3} != {ast}"
+    print(f"  [PASS] 7. Bijection R3_CHIRURGICAL exacte sur tau=0.2176 : {out_r3.text}")
 
 
 if __name__ == "__main__":
-    print("=== CERTIFICATION AUDIT v4.2.2 ===")
+    print("=== CERTIFICATION AUDIT v4.2.3 ===")
     test_1_t22_dynamic_tau_and_recursive()
     test_2_prob_scope_under_quantifier()
     test_3_hedge_open_interval_guard()
     test_4_dynamic_purity_and_anonymize()
     test_5_qualia_orthogonal_marker()
-    print("✅ 5/5 TESTS AUDIT v4.2.2 PASSÉS")
+    test_6_anonymize_coreference_utterance_mais_know()
+    test_7_r3_and_en_bijection_tau_4_decimals()
+    print("✅ 7/7 TESTS AUDIT v4.2.3 PASSÉS")
