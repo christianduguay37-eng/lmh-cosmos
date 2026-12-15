@@ -20,11 +20,11 @@ from dataclasses import dataclass
 from typing import List, Optional, Tuple, Union
 
 from .core import (
-    ASTNode, And, Believe, Box, Changement, Const, Depuis, Emph, EventPred,
+    ASTNode, And, Believe, Box, Changement, Const, Depuis, Diamond, Emph, EventPred,
     Force, Formula, GradedPred, Hedge, HedgeOp, Implies, Inform, Intensity,
     Know, Mais, Modal, Not, Or, OutOfCore, OutOfCoreCategory, PerfKind, Prob,
     RefProp, Sort, StatePred, Tension, ThresholdProj, Transition, Until,
-    Utterance,
+    Utterance, effective_degree,
 )
 from .lang_qc import detect_out_of_core
 from .normaliseur_qc import NormalizationResult, normalize_qc
@@ -202,6 +202,47 @@ def _parse_top(text: str, ctx: Const, t0: Const, t1: Const, notes: List[str]) ->
     return body, t0
 
 
+def _project_graded_recursive(phi: Formula, notes: List[str], reason: str = "T22") -> Formula:
+    """
+    v4.2.2 : Projette récursivement tout GradedPred ou Hedge non enveloppé dans
+    ThresholdProj(node, tau_eff) où tau_eff est le degré effectif Zadeh du nœud
+    (évite le contresens 'un peu fatigué' 0.22 >= 0.70 et gère And/Mais/Depuis).
+    """
+    match phi:
+        case ThresholdProj(_, _):
+            return phi
+        case GradedPred() | Hedge():
+            eff = effective_degree(phi)
+            tau = round(eff[1], 4) if eff else 0.50
+            notes.append(f"{reason}: prédicat gradué projeté dynamiquement via ThresholdProj(tau={tau:.4f})")
+            return ThresholdProj(phi, tau)
+        case And(l, r):
+            return And(_project_graded_recursive(l, notes, reason), _project_graded_recursive(r, notes, reason))
+        case Or(l, r):
+            return Or(_project_graded_recursive(l, notes, reason), _project_graded_recursive(r, notes, reason))
+        case Implies(l, r):
+            return Implies(_project_graded_recursive(l, notes, reason), _project_graded_recursive(r, notes, reason))
+        case Mais(l, r):
+            return Mais(_project_graded_recursive(l, notes, reason), _project_graded_recursive(r, notes, reason))
+        case Not(b):
+            return Not(_project_graded_recursive(b, notes, reason))
+        case Box(m, b):
+            return Box(m, _project_graded_recursive(b, notes, reason))
+        case Diamond(m, b):
+            return Diamond(m, _project_graded_recursive(b, notes, reason))
+        case Emph(b):
+            return Emph(_project_graded_recursive(b, notes, reason))
+        case Depuis(s, d, ta):
+            return Depuis(_project_graded_recursive(s, notes, reason), _project_graded_recursive(d, notes, reason), ta)
+        case Until(s, j, ta):
+            return Until(_project_graded_recursive(s, notes, reason), _project_graded_recursive(j, notes, reason), ta)
+        case Changement(b, a, t1, t2):
+            return Changement(_project_graded_recursive(b, notes, reason), _project_graded_recursive(a, notes, reason), t1, t2)
+        case Tension(l, r, t):
+            return Tension(_project_graded_recursive(l, notes, reason), _project_graded_recursive(r, notes, reason), t)
+    return phi
+
+
 def _parse_clause(
     s: str,
     ctx: Const,
@@ -257,9 +298,7 @@ def _parse_clause(
         rest = m.group(3).strip()
         inner = _parse_clause(rest, ctx, t0, t1, notes, default_time=default_time, default_agent=ag)
         if verb in ("sais", "sait"):
-            if isinstance(inner, (GradedPred, Hedge)):
-                notes.append("T22: Know_S5 sur prédicat gradué projeté automatiquement via ThresholdProj(tau=0.70)")
-                inner = ThresholdProj(inner, 0.70)
+            inner = _project_graded_recursive(inner, notes, reason="T22")
             return Know(ag, inner)
         return Believe(ag, inner)
 
@@ -288,6 +327,7 @@ def _parse_clause(
             raise ValueError(f"Nombre de chances non reconnu : {n_word!r}")
         p = round(_CHANCES_MAP[n_word] / 10.0, 1)
         body = _parse_clause(rest, ctx, t0, t1, notes, default_time=default_time, default_agent=default_agent)
+        body = _project_graded_recursive(body, notes, reason="T25")
         return Prob(body, ctx, p)
 
     # 8. Modalités déontiques : "T'es pogné pour <action>", "faut que <clause>"

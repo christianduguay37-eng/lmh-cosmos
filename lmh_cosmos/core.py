@@ -61,12 +61,12 @@ class PerfKind(Enum):
 
 
 class HedgeOp(Enum):
-    PAS_MAL  = "pas_mal"   # +0.10
-    UN_PEU   = "un_peu"    # -0.20
-    A_MOITIE = "a_moitie"  # *0.50
-    BEN_BEN  = "ben_ben"   # +0.20
-    VRAIMENT = "vraiment"  # +0.00 (insistance discursive)
-    TROP     = "trop"      # +0.30 (dépassement seuil / valence critique)
+    PAS_MAL  = "pas_mal"   # Zadeh gamma = 0.75 (boost léger sur (0,1))
+    UN_PEU   = "un_peu"    # Zadeh gamma = 2.20 (atténuation forte : un_peu < a_moitie)
+    A_MOITIE = "a_moitie"  # Zadeh gamma = 1.60 (atténuation moyenne)
+    BEN_BEN  = "ben_ben"   # Zadeh gamma = 0.50 (boost fort : sqrt(u))
+    VRAIMENT = "vraiment"  # Zadeh gamma = 1.00 (neutre scalaire, insistance discursive)
+    TROP     = "trop"      # Zadeh gamma = 0.30 (boost critique / dépassement seuil)
 
 
 class OutOfCoreCategory(Enum):

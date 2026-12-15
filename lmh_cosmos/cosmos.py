@@ -26,6 +26,7 @@ Strate 2 — Décomposition de 29 concepts humains fondamentaux en équations pu
 """
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional, Tuple
@@ -52,12 +53,60 @@ BOOTSTRAP_HEADER = """\
 #                     U(a,x)∈[-1,1] utilité | A_set(a,t) espace d'actions
 #                     K(a,φ) savoir S5 | B(a,φ) croyance KD45
 #                     Signal(a→b,t) | Cred(b,a,t)∈[0,1] | I(a,x,t) info mutuelle
-#                     Dist(a,b,t) distance/couplage | Barrier(e,t)∈{0,1}
+#                     Dist(a,b,t) distance/couplage | Barr(e,t)∈{0,1}
+# Axe orthogonal    : ⊕ Qualia_opaque(q_id) := dimension subjective irréductible
+#                     (la formule U/V/E est la projection fonctionnelle physique ;
+#                     l'axe intérieur biologique n'est jamais écrasé).
 """
 
 
+# Prédicats portant une dimension subjective / vécue irréductible à la seule projection U/V
+QUALIA_PREDICATES = frozenset({
+    "Peur", "Fatigue", "Faim", "Colere", "Douleur", "Joie", "Tristesse",
+    "Calme", "Solitude", "Espoir", "Amour", "Confiance", "Respect",
+})
+
+
+def _qualia_tag(pred_name: str) -> str:
+    """Identifiant opaque déterministe (zéro mot terrestre) marquant l'axe orthogonal."""
+    h = hashlib.sha256(f"qualia:{pred_name}".encode("utf-8")).hexdigest()[:4]
+    return f" ⊕ Qualia_opaque(q_{h})"
+
+
+class _ConstAnonymizer:
+    """Anonymise les constantes locales terrestres (je, tu, loyer, k_atelier) en a_1, r_1, k_1."""
+    def __init__(self) -> None:
+        self._map: Dict[Tuple[str, str], str] = {}
+        self._counts: Dict[str, int] = {}
+
+    def map_name(self, sort_prefix: str, name: str) -> str:
+        key = (sort_prefix, name)
+        if key not in self._map:
+            n = self._counts.get(sort_prefix, 0) + 1
+            self._counts[sort_prefix] = n
+            self._map[key] = f"{sort_prefix}_{n}"
+        return self._map[key]
+
+
+_ACTIVE_ANON: Optional[_ConstAnonymizer] = None
+
+
 def _t(term: Term) -> str:
+    if _ACTIVE_ANON is not None and isinstance(term, Const):
+        return _ACTIVE_ANON.map_name(term.sort.value.lower(), term.name)
     return term.name
+
+
+def _k(ctx_name: str) -> str:
+    if _ACTIVE_ANON is not None:
+        return _ACTIVE_ANON.map_name("k", ctx_name)
+    return ctx_name
+
+
+def _tm(t_name: str) -> str:
+    if _ACTIVE_ANON is not None:
+        return _ACTIVE_ANON.map_name("t", t_name)
+    return t_name
 
 
 def _deg_str(d: float) -> str:
@@ -72,9 +121,9 @@ CosmicExpander = Callable[[Tuple[Term, ...], Optional[float], str, Tuple[str, ..
 
 
 def _exp_peur(args, d, k, ts):
-    a, t = _t(args[0]), ts[0]
+    a, t = _t(args[0]), _tm(ts[0])
     thr = _deg_str(d if d is not None else 0.50)
-    return f"B({a}, P(ΔV({a}, {t}+Δt) < -{thr} | {k}) ≥ {thr}) ∧ U({a}, ΔDist({a}, threat({k})) > 0) > 0"
+    return f"B({a}, P(ΔV({a}, {t}+Δt) < -{thr} | {_k(k)}) ≥ {thr}) ∧ U({a}, ΔDist({a}, src_neg({_k(k)})) > 0) > 0"
 
 
 def _exp_fatigue(args, d, k, ts):
@@ -90,9 +139,9 @@ def _exp_faim(args, d, k, ts):
 
 
 def _exp_colere(args, d, k, ts):
-    a, t = _t(args[0]), ts[0]
+    a, t = _t(args[0]), _tm(ts[0])
     thr = _deg_str(d if d is not None else 0.50)
-    return f"(B({a}, ΔU({a}, {t}) ≤ -{thr} ∧ cause_extern({k})) ∧ U({a}, ΔA_set_resist({a}, {t}+Δt) ≥ {thr}) > 0)@{k}"
+    return f"(B({a}, ΔU({a}, {t}) ≤ -{thr} ∧ cause_ext({_k(k)})) ∧ U({a}, ΔA_set_op({a}, {t}+Δt) ≥ {thr}) > 0)@{_k(k)}"
 
 
 def _exp_douleur(args, d, k, ts):
@@ -108,9 +157,9 @@ def _exp_joie(args, d, k, ts):
 
 
 def _exp_tristesse(args, d, k, ts):
-    a, t = _t(args[0]), ts[0]
+    a, t = _t(args[0]), _tm(ts[0])
     thr = _deg_str(d if d is not None else 0.50)
-    return f"(B({a}, ΔU_loss({a}, {t}) ≤ -{thr} ∧ ¬◇(restore({t}+Δt))))@{k}"
+    return f"(B({a}, ΔU_neg({a}, {t}) ≤ -{thr} ∧ ¬◇(ΔS_rev({t}+Δt))))@{_k(k)}"
 
 
 def _exp_calme(args, d, k, ts):
@@ -279,15 +328,35 @@ def register_cosmic_concept(pred_name: str, expander: CosmicExpander) -> None:
 # ==============================================================================
 # COMPILATEUR COSMIQUE UNIVERSEL (AST LMH -> ÉQUATION STRATES 0-2)
 # ==============================================================================
-def expand_cosmos(node: ASTNode, include_header: bool = False) -> str:
+def expand_cosmos(
+    node: ASTNode,
+    include_header: bool = False,
+    anonymize: bool = False,
+    mark_qualia: bool = True,
+) -> str:
     """
     Traduit tout AST LMH-Cosmos en une équation mathématique universelle
     compréhensible sans aucune connaissance préalable de la Terre.
+    - anonymize=True : remplace toutes les constantes terrestres (je, tu, loyer...)
+      par des identifiants abstraits (a_1, r_1, k_1, t_1).
+    - mark_qualia=True : appose ⊕ Qualia_opaque(q_xxxx) sur les prédicats subjectifs
+      pour préserver l'axe orthogonal biologique (projection fonctionnelle sans écrasement).
     """
-    body = _exp_node(node)
+    global _ACTIVE_ANON, _MARK_QUALIA
+    prev_anon, prev_q = _ACTIVE_ANON, _MARK_QUALIA
+    _ACTIVE_ANON = _ConstAnonymizer() if anonymize else None
+    _MARK_QUALIA = mark_qualia
+    try:
+        body = _exp_node(node)
+    finally:
+        _ACTIVE_ANON = prev_anon
+        _MARK_QUALIA = prev_q
     if include_header:
         return f"{BOOTSTRAP_HEADER}\n{body}"
     return body
+
+
+_MARK_QUALIA: bool = True
 
 
 def _exp_node(node: ASTNode) -> str:
@@ -306,26 +375,32 @@ def _exp_utterance(u: Utterance) -> str:
         return f"Signal({a}→{b}, {t}) : {phi_c}"
 
     if u.force == Force.QUEST:
-        return f"Signal({a}→{b}, {t}) : Query_I({a}, Truth({phi_c}))"
+        return f"Signal({a}→{b}, {_tm(t)}) : Q_info({a}, Val_bool({phi_c}))"
 
     if u.force == Force.IMP:
-        return f"Signal({a}→{b}, {t}) : Request_do({b}, {phi_c}, t'>{t})"
+        return f"Signal({a}→{b}, {_tm(t)}) : Req_do({b}, {phi_c}, t'>{_tm(t)})"
 
     if u.force == Force.PERFORM:
         if u.kind == PerfKind.PROMESSE or u.kind == PerfKind.SERMENT:
             w = "2.0" if u.kind == PerfKind.SERMENT else "1.0"
             return (
-                f"Signal({a}→{b}, {t}) ∧ (A_set({a}, t'>{t}) ⊆ {{π : {phi_c}}}) "
+                f"Signal({a}→{b}, {_tm(t)}) ∧ (A_set({a}, t'>{_tm(t)}) ⊆ {{π : {phi_c}}}) "
                 f"∧ (¬({phi_c}) → ΔCred({b}, {a}) ≤ -{w})"
             )
         if u.kind == PerfKind.MENACE:
-            return f"Signal({a}→{b}, {t}) ∧ (do({a}, {phi_c}) → ΔV({b}) < 0 ∨ ΔU({b}) < 0)"
+            return f"Signal({a}→{b}, {_tm(t)}) ∧ (do({a}, {phi_c}) → ΔV({b}) < 0 ∨ ΔU({b}) < 0)"
         if u.kind == PerfKind.EXCUSE:
-            return f"Signal({a}→{b}, {t}) ∧ K({a}, ΔU({b}) < 0 ∧ cause={a}) ∧ (U({a}, ΔCred({b},{a}) > 0) > 0)"
+            return f"Signal({a}→{b}, {_tm(t)}) ∧ K({a}, ΔU({b}) < 0 ∧ src={a}) ∧ (U({a}, ΔCred({b},{a}) > 0) > 0)"
         # GAGE
-        return f"Signal({a}→{b}, {t}) ∧ Collateral({a}, {b}, {phi_c})"
+        return f"Signal({a}→{b}, {_tm(t)}) ∧ Bond_V({a}, {b}, {phi_c})"
 
     return phi_c
+
+
+def _with_qualia(name: str, expr: str) -> str:
+    if _MARK_QUALIA and name in QUALIA_PREDICATES:
+        return f"({expr}{_qualia_tag(name)})"
+    return expr
 
 
 def _exp_atomic_with_degree(phi: Formula, override_deg: Optional[float] = None) -> str:
@@ -340,13 +415,13 @@ def _exp_atomic_with_degree(phi: Formula, override_deg: Optional[float] = None) 
             exp = COSMIC_DICT.get(name)
             if exp is None:
                 raise ValueError(f"Concept '{name}' sans décomposition cosmique enregistrée")
-            return exp(args, deg, ctx.name, (time.name,))
+            return _with_qualia(name, exp(args, deg, _k(ctx.name), (_tm(time.name),)))
 
         case GradedPred(name, args, scale, deg, ctx, time):
             exp = COSMIC_DICT.get(name)
             if exp is None:
                 raise ValueError(f"Concept '{name}' sans décomposition cosmique enregistrée")
-            return exp(args, override_deg if override_deg is not None else deg, ctx.name, (time.name,))
+            return _with_qualia(name, exp(args, override_deg if override_deg is not None else deg, _k(ctx.name), (_tm(time.name),)))
 
         case CatPred(name, args, thr, ctx, time):
             eff = effective_degree(phi)
@@ -354,13 +429,13 @@ def _exp_atomic_with_degree(phi: Formula, override_deg: Optional[float] = None) 
             exp = COSMIC_DICT.get(name)
             if exp is None:
                 raise ValueError(f"Concept '{name}' sans décomposition cosmique enregistrée")
-            return exp(args, deg, ctx.name, (time.name,))
+            return _with_qualia(name, exp(args, deg, _k(ctx.name), (_tm(time.name),)))
 
         case EventPred(name, args, ctx, times):
             exp = COSMIC_DICT.get(name)
             if exp is None:
                 raise ValueError(f"Concept '{name}' sans décomposition cosmique enregistrée")
-            return exp(args, None, ctx.name, tuple(t.name for t in times))
+            return exp(args, None, _k(ctx.name), tuple(_tm(t.name) for t in times))
 
     raise ValueError(f"Attendu prédicat atomique, reçu {type(phi).__name__}")
 
@@ -461,22 +536,37 @@ def _exp_formula(phi: Formula) -> str:
 
 
 # ==============================================================================
-# AUDITEUR DE PURETÉ COSMIQUE (VÉRIFIE ZÉRO LABEL HUMAIN OPAQUE)
+# AUDITEUR DE PURETÉ COSMIQUE DYNAMIQUE (v4.2.2 — ANTI-GOODHART)
 # ==============================================================================
-_FORBIDDEN_EARTH_LABELS = tuple(PREDICATES.keys())
-_FORBIDDEN_RE = re.compile(r"\b(?:" + "|".join(re.escape(k) for k in _FORBIDDEN_EARTH_LABELS) + r")\b")
+_FORBIDDEN_EARTH_WORDS = (
+    "threat", "cause_extern", "restore", "Collateral", "Query_I", "Truth",
+)
+_KNOWN_LOCAL_CONSTANTS = (
+    "je", "tu", "lui", "elle", "loyer", "k_atelier", "porte", "atelier",
+)
 
 
 @dataclass(frozen=True)
 class CosmicPurityReport:
     is_pure: bool
     leaked_labels: Tuple[str, ...]
+    leaked_constants: Tuple[str, ...] = ()
 
 
-def audit_cosmic_purity(cosmic_expr: str) -> CosmicPurityReport:
+def audit_cosmic_purity(cosmic_expr: str, strict_constants: bool = False) -> CosmicPurityReport:
     """
-    Vérifie qu'aucun nom de prédicat humain opaque ('Peur', 'Fatigue', 'Respect', etc.)
-    ne fuit dans l'équation cosmique finale (passe unique O(n)).
+    v4.2.2 : Reconstruit dynamiquement le filtre depuis PREDICATES.keys() (inclut tout
+    prédicat ajouté par register_predicate) + surveille les mots terrestres résiduels.
+    Si strict_constants=True (mode anonymize=True), signale aussi les constantes locales.
     """
-    leaked = tuple(sorted(set(_FORBIDDEN_RE.findall(cosmic_expr))))
-    return CosmicPurityReport(is_pure=(len(leaked) == 0), leaked_labels=leaked)
+    dyn_labels = tuple(PREDICATES.keys()) + _FORBIDDEN_EARTH_WORDS
+    dyn_re = re.compile(r"\b(?:" + "|".join(re.escape(k) for k in dyn_labels) + r")\b")
+    leaked = tuple(sorted(set(dyn_re.findall(cosmic_expr))))
+
+    leaked_consts: Tuple[str, ...] = ()
+    if strict_constants:
+        c_re = re.compile(r"\b(?:" + "|".join(re.escape(k) for k in _KNOWN_LOCAL_CONSTANTS) + r")\b")
+        leaked_consts = tuple(sorted(set(c_re.findall(cosmic_expr))))
+
+    is_pure = (len(leaked) == 0) and (len(leaked_consts) == 0)
+    return CosmicPurityReport(is_pure=is_pure, leaked_labels=leaked, leaked_constants=leaked_consts)

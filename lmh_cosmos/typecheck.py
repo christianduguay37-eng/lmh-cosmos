@@ -355,6 +355,16 @@ def _tc_formula(phi: Formula, env: Dict[str, Sort]) -> TypeResult:
                 return _err(TC.T19_HEDGE_NON_GRAD, f"Hedge '{op.value}' exige un corps graduable, reçu {type(body).__name__}")
             if isinstance(body, StatePred) and PREDICATES.get(body.name) and PREDICATES[body.name].scale is None:
                 return _err(TC.T19_HEDGE_NON_GRAD, f"StatePred '{body.name}' n'est pas graduable")
+            # v4.2.2 : la loi de Zadeh u^gamma n'est injective que sur l'ouvert (lo, hi) ;
+            # aux bornes fermées 0.0 / 1.0, tous les hedges s'écraseraient sur la même valeur.
+            if isinstance(body, GradedPred) and body.scale in SCALES:
+                sc = SCALES[body.scale]
+                if not (sc.lo < body.degree < sc.hi):
+                    return _err(
+                        TC.T18_DEGREE_RANGE,
+                        f"Hedge '{op.value}' exige un degré strictement dans ({sc.lo}, {sc.hi}) pour préserver l'injectivité de Zadeh (reçu {body.degree})",
+                        hint="Utilise un degré dans l'intervalle ouvert (0, 1) sous un Hedge",
+                    )
             if isinstance(body, Hedge) and body.op == op:
                 return _err(TC.T21_HEDGE_SELF, f"Hedge '{op.value}' ne peut pas s'appliquer à lui-même")
             if _hedge_depth(phi) > 2:
@@ -429,8 +439,8 @@ def _tc_formula(phi: Formula, env: Dict[str, Sort]) -> TypeResult:
                     "Prob exige un événement booléen : projette le prédicat gradué avec ThresholdProj(body, tau) ou CatPred",
                     hint="Enveloppe le corps gradué dans ThresholdProj(body, tau)",
                 )
-            if free_vars(body):
-                return _err(TC.T5_PROB_NOT_CLOSED, "Prob exige une formule close (zéro variable libre)")
+            if free_vars(body, bound=frozenset(env.keys())):
+                return _err(TC.T5_PROB_NOT_CLOSED, "Prob exige une formule close dans son environnement (zéro variable libre non liée)")
             r = _tc_formula(body, env)
             if isinstance(r, TypeErrorLMH):
                 return r
